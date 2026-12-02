@@ -69,14 +69,14 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: true });
     }
 
-    // Geração com IA
+    // Capa gerada em código (texto opcional no lugar do título)
     const post = await getPost(slug);
     if (!post) return NextResponse.json({ error: "Artigo não encontrado" }, { status: 404 });
     if (generating.has(slug)) return NextResponse.json({ error: "Já estou gerando uma imagem para este artigo" }, { status: 409 });
 
     const details = String(body.prompt || "").trim().slice(0, 500);
     generating.add(slug);
-    void createCoverImage(`${post.title} (palavra-chave: ${post.keyword})`, slug, details)
+    void createCoverImage(post.title, slug, { headline: details })
         .then(imageId => setPostImage(slug, imageId))
         .catch(err => console.error("[Blog] Falha ao gerar nova capa:", err))
         .finally(() => generating.delete(slug));

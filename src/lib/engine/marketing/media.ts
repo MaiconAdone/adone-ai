@@ -1,7 +1,7 @@
 // Agente de Mídia (Aquisição): planos de campanha para Google Ads e LinkedIn Ads a partir da estratégia aprovada.
 // O Maicon aprova na aba "Campanhas" e sobe nas plataformas; nada gasta verba sozinho.
 
-import { z } from "zod";
+import { z } from "zod/v4";
 import { COMPANY_CONTEXT } from "./company";
 import { generateStructured, STRATEGY_MODEL } from "./llm";
 import { notifyOwner } from "./notify";

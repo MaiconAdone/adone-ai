@@ -2,7 +2,7 @@
 // Semanal: lê os números da planilha e a estratégia anterior e propõe a estratégia da semana.
 // Tudo fica "Aguardando aprovação" até o Maicon aprovar na planilha.
 
-import { z } from "zod";
+import { z } from "zod/v4";
 import { AGENDA_TIMEZONE } from "../agenda/config";
 import { CHANNELS, channelOf, revenueStats } from "./channels";
 import { COMPANY_CONTEXT } from "./company";

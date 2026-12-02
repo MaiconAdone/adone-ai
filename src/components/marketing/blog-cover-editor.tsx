@@ -1,7 +1,7 @@
 "use client";
 
 // Lápis sobre a capa do artigo: só aparece para quem está logado no /painel.
-// Permite enviar uma imagem do computador ou gerar outra com IA.
+// Permite enviar uma imagem do computador ou gerar a capa padrão da Adone (com o título ou outro texto).
 
 import { useEffect, useRef, useState } from "react";
 import { ImageIcon, Loader2Icon, PencilIcon, SparklesIcon, UploadIcon } from "lucide-react";
@@ -70,7 +70,7 @@ export function BlogCoverEditor({ slug, title, hasImage, className }: Props) {
 
     const generate = async () => {
         setBusy("ai");
-        setMessage("Gerando a nova imagem com IA… leva de 30 segundos a 2 minutos.");
+        setMessage("Gerando a capa… leva alguns segundos.");
         try {
             const res = await fetch(API, {
                 method: "POST",
@@ -149,22 +149,22 @@ export function BlogCoverEditor({ slug, title, hasImage, className }: Props) {
                         </div>
 
                         <div className="border-t border-foreground/10 pt-5">
-                            <p className="text-sm font-medium text-foreground">Gerar outra com IA</p>
+                            <p className="text-sm font-medium text-foreground">Gerar capa com a identidade da Adone</p>
                             <p className="mt-1 text-xs text-muted-foreground">
-                                Opcional: descreva o que quer ver. Sem descrição, a IA cria outra versão sobre o tema do artigo.
+                                Opcional: escreva o texto da capa. Sem texto, a capa usa o título do artigo.
                             </p>
                             <Textarea
                                 className="mt-3"
-                                rows={3}
-                                maxLength={500}
-                                placeholder="Ex.: prateleiras de um centro de distribuição com gráficos de previsão flutuando"
+                                rows={2}
+                                maxLength={110}
+                                placeholder="Ex.: Previsão de demanda que reduz estoque parado"
                                 value={prompt}
                                 disabled={!!busy}
                                 onChange={e => setPrompt(e.target.value)}
                             />
                             <Button className="mt-3 bg-brand-700 text-white hover:bg-brand-600" disabled={!!busy} onClick={generate}>
                                 {busy === "ai" ? <Loader2Icon className="mr-2 h-4 w-4 animate-spin" /> : <SparklesIcon className="mr-2 h-4 w-4" />}
-                                Gerar nova imagem
+                                Gerar capa
                             </Button>
                         </div>
 

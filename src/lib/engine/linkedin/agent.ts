@@ -3,13 +3,11 @@
 // no faturamento, nos custos ou nas decisões — com a fonte citada. O número só entra se aparecer de fato
 // na página da fonte; sem essa confirmação, o post sai sem número (regra: nunca inventar estatística).
 
-import OpenAI from "openai";
-import { zodTextFormat } from "openai/helpers/zod";
-import { z } from "zod";
+import { z } from "zod/v4";
+import { claudeStructured, claudeText } from "../ai/claude";
 import { appendRow, nowLabel } from "../agenda/sheets";
 import { COMPANY_CONTEXT } from "../marketing/company";
 import { createLinkedInImage } from "../marketing/images";
-import { CONTENT_MODEL } from "../marketing/llm";
 import { notifyOwner } from "../marketing/notify";
 import { ensureSheet, readSheet } from "../marketing/workspace";
 import { daysUntilExpiry, getConnection } from "./connection";
@@ -28,20 +26,10 @@ const PostSchema = z.object({
         ano: z.string(),
         url: z.string().describe("Endereço da página onde o número aparece"),
     }).nullable().describe("null quando não houver estudo confiável com o número na página"),
-    titulo_imagem: z.string().describe("Descrição curta da cena para a imagem do post (ambiente do setor, sem texto na imagem), até 120 caracteres"),
+    titulo_imagem: z.string().describe("Frase de impacto para a imagem do post, até 70 caracteres, sem hashtags nem emoji"),
     texto: z.string().describe("Texto do post, sem a linha de fonte (ela é adicionada depois)"),
 });
 type Post = z.infer<typeof PostSchema>;
-
-let client: OpenAI | null = null;
-function openai(): OpenAI {
-    if (!client) {
-        const apiKey = process.env.OPENAI_API_KEY?.trim().replace(/^["']|["']$/g, "");
-        if (!apiKey) throw new Error("OPENAI_API_KEY ausente");
-        client = new OpenAI({ apiKey });
-    }
-    return client;
-}
 
 const SYSTEM = `Você escreve os posts da página da Adone Intelligence no LinkedIn.
 ${COMPANY_CONTEXT}
@@ -73,19 +61,32 @@ Escreva o post usando o dado (se houver) como gancho, sem citar a fonte no texto
         : `Setor do post: ${sector}.
 Escreva o post SEM nenhum número, porcentagem ou estatística (devolva "dado" como null).`;
 
-    const response = await openai().responses.parse({
-        model: CONTENT_MODEL,
-        reasoning: { effort: "medium" },
-        max_output_tokens: 16000,
-        ...(withData ? { tools: [{ type: "web_search" as const }] } : {}),
-        input: [
-            { role: "system", content: SYSTEM },
-            { role: "user", content: task },
-        ],
-        text: { format: zodTextFormat(PostSchema, "linkedin_post") },
+    // 1) Pesquisa na web (texto livre com as fontes); 2) post no formato estruturado, sem ferramentas
+    let notes = "";
+    if (withData) {
+        notes = await claudeText({
+            system: SYSTEM,
+            messages: [{ role: "user", content: `${task}
+
+Nesta etapa, apenas pesquise e responda com: o número exato, a afirmação, a organização e o título do estudo,
+o ano e o endereço exato da página onde o número aparece. Se não achar dado confiável, diga "sem dado".` }],
+            effort: "medium",
+            maxTokens: 16000,
+            webSearch: true,
+            label: "LinkedIn/pesquisa",
+        });
+    }
+    return claudeStructured({
+        system: SYSTEM,
+        messages: [{ role: "user", content: notes ? `${task}
+
+RESULTADO DA PESQUISA:
+${notes}` : task }],
+        effort: "medium",
+        maxTokens: 16000,
+        schema: PostSchema,
+        label: "LinkedIn/post",
     });
-    if (!response.output_parsed) throw new Error("O modelo não devolveu o post no formato esperado");
-    return response.output_parsed;
 }
 
 // Confere se o número citado aparece na página da fonte (HTML); PDFs e páginas que bloqueiam robôs não passam
@@ -161,7 +162,7 @@ export async function runLinkedInPost(focus?: string): Promise<string> {
     const sector = focus?.trim() || await nextSector();
 
     const { post, dado, text } = await draftLinkedInPost(sector);
-    const image = await createLinkedInImage(`${post.titulo_imagem} (setor: ${sector})`).catch(err => {
+    const image = await createLinkedInImage({ kicker: sector, headline: post.titulo_imagem, highlight: dado?.numero }).catch(err => {
         console.error("[LinkedIn] Falha ao gerar imagem; publicando só texto:", err);
         return null;
     });

@@ -1,9 +1,10 @@
 // Vick — Orquestradora principal do chatbot
 // Gerencia sessões, troca entre agentes e mantém histórico
 
-import OpenAI from "openai";
-import { zodTextFormat } from "openai/helpers/zod";
-import { z } from "zod";
+import Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod/v4";
+import { AIConfigError, claudeStructured, claudeText, getClaude, type ClaudeMessage } from "../ai/claude";
+import { scoreLeadWithJev } from "./jev";
 import { QUALIFIER_SYSTEM_PROMPT, LeadData, QualificationResult } from "./agents/qualifier";
 import { PRESENTER_SYSTEM_PROMPT, buildPresenterContext } from "./agents/presenter";
 import { SCHEDULER_SYSTEM_PROMPT, SCHEDULED_SYSTEM_PROMPT, getSchedulerContext } from "./agents/scheduler";
@@ -97,13 +98,13 @@ export class ChatConfigError extends Error {}
 // Classifica a falha em um código curto (sem dados sensíveis) para diagnóstico em produção
 export function classifyChatError(err: unknown): string {
     // Sem SITE_URL também: nenhuma variável chega em execução (problema de hospedagem, não da chave)
-    if (err instanceof ChatConfigError) return process.env.SITE_URL ? "sem_chave" : "sem_ambiente";
-    if (err instanceof OpenAI.AuthenticationError) return "chave_invalida";
-    if (err instanceof OpenAI.PermissionDeniedError) return "sem_permissao";
-    if (err instanceof OpenAI.RateLimitError) return "limite_ou_credito";
-    if (err instanceof OpenAI.NotFoundError || err instanceof OpenAI.BadRequestError) return "modelo_ou_requisicao";
-    if (err instanceof OpenAI.APIConnectionError) return "rede";
-    if (err instanceof OpenAI.APIError) return "erro_openai";
+    if (err instanceof ChatConfigError || err instanceof AIConfigError) return process.env.SITE_URL ? "sem_chave" : "sem_ambiente";
+    if (err instanceof Anthropic.AuthenticationError) return "chave_invalida";
+    if (err instanceof Anthropic.PermissionDeniedError) return "sem_permissao";
+    if (err instanceof Anthropic.RateLimitError) return "limite_ou_credito";
+    if (err instanceof Anthropic.NotFoundError || err instanceof Anthropic.BadRequestError) return "modelo_ou_requisicao";
+    if (err instanceof Anthropic.APIConnectionError) return "rede";
+    if (err instanceof Anthropic.APIError) return "erro_claude";
     return "interno";
 }
 
@@ -111,25 +112,11 @@ export function classifyChatError(err: unknown): string {
 const sessions = new Map<string, Session>();
 
 export class Vick {
-    private client: OpenAI | null = null;
-    private model: string;
     private bookingUrl: string;
     private lastCleanup = Date.now();
 
     constructor() {
-        this.model = process.env.OPENAI_MODEL || "gpt-6-luna";
         this.bookingUrl = getBookingUrl();
-    }
-
-    // Cliente criado sob demanda para o build não exigir a chave
-    private getClient(): OpenAI {
-        if (!this.client) {
-            // Tolera espaços, quebras de linha e aspas coladas junto ao valor no painel de hospedagem
-            const apiKey = process.env.OPENAI_API_KEY?.trim().replace(/^["']|["']$/g, "");
-            if (!apiKey) throw new ChatConfigError("OPENAI_API_KEY ausente");
-            this.client = new OpenAI({ apiKey });
-        }
-        return this.client;
     }
 
     // Todas as etapas conhecem os produtos digitais (ex.: acervo Projetos em Madeira)
@@ -342,46 +329,27 @@ ${acao}`)
 
         const days = session.stage === "scheduler" ? await this.schedulerDays() : [];
 
-        const input = [
-            { role: "system" as const, content: this.getSystemPrompt(session, days) },
-            ...session.messages.map(m => ({ role: m.role, content: m.content })),
-        ];
+        const system = this.getSystemPrompt(session, days);
+        const messages = this.claudeMessages(session);
+        // Respostas curtas: pouco raciocínio para responder rápido no WhatsApp
+        const base = { system, messages, effort: "low" as const, maxTokens: MAX_OUTPUT_TOKENS, label: "Vick" };
 
         let reply: string;
         let qualification: QualificationResult | null = null;
 
         try {
+            getClaude(); // falha cedo e com código claro se a chave não estiver configurada
             if (session.stage === "qualifier") {
-                const response = await this.getClient().responses.parse({
-                    model: this.model,
-                    input,
-                    reasoning: { effort: "low" },
-                    max_output_tokens: MAX_OUTPUT_TOKENS,
-                    text: { format: zodTextFormat(QualifierOutput, "resposta_vick") },
-                });
-                const parsed = response.output_parsed;
-                reply = parsed?.mensagem?.trim() || "";
-                qualification = parsed?.qualificacao ?? null;
+                const parsed = await claudeStructured({ ...base, schema: QualifierOutput });
+                reply = parsed.mensagem?.trim() || "";
+                qualification = parsed.qualificacao ?? null;
             } else if (session.stage === "scheduler" && days.length > 0) {
-                const response = await this.getClient().responses.parse({
-                    model: this.model,
-                    input,
-                    reasoning: { effort: "low" },
-                    max_output_tokens: MAX_OUTPUT_TOKENS,
-                    text: { format: zodTextFormat(this.schedulerSchema(days), "agendamento_vick") },
-                });
-                const parsed = response.output_parsed;
-                reply = parsed?.agendamento
+                const parsed = await claudeStructured({ ...base, schema: this.schedulerSchema(days) });
+                reply = parsed.agendamento
                     ? await this.bookFromChat(session, parsed.agendamento)
-                    : parsed?.mensagem?.trim() || "";
+                    : parsed.mensagem?.trim() || "";
             } else {
-                const response = await this.getClient().responses.create({
-                    model: this.model,
-                    input,
-                    reasoning: { effort: "low" },
-                    max_output_tokens: MAX_OUTPUT_TOKENS,
-                });
-                reply = response.output_text.trim();
+                reply = await claudeText(base);
             }
         } catch (err) {
             // Não deixa a mensagem do lead sem par no histórico
@@ -407,6 +375,13 @@ ${acao}`)
         return reply;
     }
 
+    // O Claude exige que a conversa comece pelo usuário; a saudação da Vick vira contexto
+    private claudeMessages(session: Session): ClaudeMessage[] {
+        const messages: ClaudeMessage[] = session.messages.map(m => ({ role: m.role, content: m.content }));
+        if (messages[0]?.role === "assistant") messages.unshift({ role: "user", content: "(início da conversa)" });
+        return messages;
+    }
+
     private async detectStageTransition(
         session: Session,
         reply: string,
@@ -419,6 +394,10 @@ ${acao}`)
             console.log(`[Vick] Lead ${session.id} qualificado. Score: ${qualification.score}. Próximo: ${qualification.proximo_agente}`);
 
             const d = qualification.dados;
+            // Segunda opinião do Jev sobre a conversa (sem chave, segue só com a nota da Vick)
+            const transcript = session.messages.map(m => `${m.role === "user" ? "Lead" : "Vick"}: ${m.content}`).join("\n");
+            const jev = await scoreLeadWithJev(transcript);
+            if (jev) console.log(`[Vick] Jev: lead ${session.id} — ${jev.score}/100 (${jev.resumo})`);
             await appendLead({
                 Canal: session.channel === "whatsapp" ? "Vick (WhatsApp)" : "Vick (chat do site)",
                 Nome: d.nome_lead || "",
@@ -432,6 +411,8 @@ ${acao}`)
                 Porte: d.porte || "",
                 Score: qualification.score,
                 Qualificado: qualification.qualificado ? "Sim" : "Não",
+                "Score Jev": jev?.score ?? "",
+                "Análise Jev": jev?.resumo ?? "",
             });
             return;
         }

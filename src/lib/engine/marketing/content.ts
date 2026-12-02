@@ -1,7 +1,7 @@
 // Agente de Conteúdo: cria a própria pauta e escreve artigos de blog (SEO), sem depender da estratégia
 // Cada artigo já entra como "Publicado" e aparece em /blog; "Rejeitado" tira do ar.
 
-import { z } from "zod";
+import { z } from "zod/v4";
 import { COMPANY_CONTEXT } from "./company";
 import { CONTENT_MODEL, generateStructured } from "./llm";
 import { notifyOwner } from "./notify";
@@ -26,7 +26,6 @@ const ArticleSchema = z.object({
     meta_description: z.string().describe("Descrição para o Google, 140 a 155 caracteres"),
     resumo: z.string().describe("Resumo de 1 a 2 frases para a lista do blog"),
     markdown: z.string().describe("Corpo do artigo em Markdown, sem o título H1"),
-    imagem_tema: z.string().describe("Uma frase descrevendo a cena da imagem de capa (conceito visual do tema, sem texto na imagem)"),
 });
 
 export type Article = z.infer<typeof ArticleSchema>;
@@ -123,11 +122,11 @@ export async function runContent(focus?: string): Promise<Article[]> {
         if (existingSlugs.has(slug)) slug = `${slug}-${Date.now().toString(36)}`;
         existingSlugs.add(slug);
 
-        // Capa gerada por IA; se falhar, o artigo segue sem imagem em vez de travar a rodada
+        // Capa gerada em código com o título; se falhar, o artigo segue sem imagem em vez de travar a rodada
         let imageId = "";
         if (imagesConfigured()) {
             try {
-                imageId = await createCoverImage(article.imagem_tema, slug);
+                imageId = await createCoverImage(article.titulo, slug, { kicker: theme.setor });
             } catch (err) {
                 console.error(`[Marketing] Falha ao gerar a capa de "${article.titulo}":`, err);
             }

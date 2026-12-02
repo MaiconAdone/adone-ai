@@ -10,6 +10,7 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
     "@googleapis/analyticsdata": "^10.1.0",
     "@googleapis/calendar": "^20.0.1",
     "@googleapis/drive": "^26.0.1",
@@ -39,7 +40,6 @@
     "next": "15.5.28",
     "node-cron": "^4.2.1",
     "nodemailer": "^10.2.1",
-    "openai": "^7.23.0",
     "react": "^18",
     "react-dom": "^18",
     "react-hook-form": "^7.53.0",

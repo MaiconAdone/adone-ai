@@ -33,6 +33,9 @@ export const LEADS_HEADERS = [
     "Score",
     "Qualificado",
     ...ATTRIBUTION_HEADERS,
+    // Segunda opinião do Jev sobre o lead (no fim para não deslocar as colunas antigas)
+    "Score Jev",
+    "Análise Jev",
 ];
 
 export const BOOKINGS_HEADERS = [
